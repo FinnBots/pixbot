@@ -1452,7 +1452,7 @@ function newRun(){
   const seeds=[]; for (let k=0;k<LEVELS.length;k++) seeds.push(Math.floor(r()*4294967296)>>>0);
   return { phase:'play', beat:'', beatT:0, dealt:false, level:0, seed, seeds,
     n:0, sol:null, part:null, clues:null, name:'', st:null, gridLeft:LEVELS[0].ms, mistakes:0, penaltyMs:0,
-    timeMs:0, score:0, filled:0, wrong:0, grids:0, results:[], flash:null, lastFill:null, msg:'', msgT:0, won:false, lives:1 };
+    timeMs:0, score:0, filled:0, wrong:0, grids:0, results:[], flash:null, lastFill:null, msg:'', msgT:0, won:false, lives:1, grace:false };
 }
 /* a picture is set when its turn comes */
 function preparePicture(s){
@@ -1476,6 +1476,11 @@ function fill(s, i){
   if (s.st[i]===1 || s.st[i]===3) return { ok:false, same:true };
   if (s.st[i]===2) return { ok:false, crossed:true };
   if (!s.sol[i]){
+    /* 2026-12-04 (Founder: "do it", PX-2026-12-03-pixbot): the FIRST wrong fill of the day's first FREE run costs no time —
+       a newcomer's exploring tap is not punished before they have read a clue. The browser half sets s.grace (never on a
+       paid or holder run); the engine only spends it. Every later wrong fill, and every paid run, keeps the rule. */
+    if (s.grace){ s.grace=false; s.st[i]=3; s.flash={ i, t:s.timeMs, pen:0 };
+      say(s, 'Not in the picture! No time lost this once', 2600); return { ok:false, wrong:true, pen:0, grace:true }; }
     s.st[i]=3; s.mistakes++; s.wrong++; const pen=penaltyFor(s, s.mistakes); s.gridLeft-=pen; s.penaltyMs+=pen; s.flash={ i, t:s.timeMs, pen };
     if (s.gridLeft<=0){ s.gridLeft=0; endGrid(s, false, 'time'); return { ok:false, wrong:true, pen, over:true }; }
     say(s, 'Not that one — '+Math.round(pen/1000)+' seconds off the clock', 2200);
@@ -1537,7 +1542,10 @@ if(!HEADLESS){
   const reduce=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   /* EVERY fresh run is dealt from today's seed (the seed layer is in <head>) */
   function freshRun(){ try{ if(window.FB_SEED) window.FB_SEED.reseed(); }catch(e){} return newRun(); }
-  let s=freshRun(), active=true, prevPhase='play';
+  /* the first-wrong-fill grace: the day's first FREE run only (see fill); spent = the day is written down */
+  function graceFor(r){ try{ if (document.body.classList.contains('mode-paid')) return r;
+      if (localStorage.getItem('pixbot_grace') !== new Date().toISOString().slice(0,10)) r.grace=true; }catch(e){} return r; }
+  let s=graceFor(freshRun()), active=true, prevPhase='play';
   const ui = { mode:'fill', cur:-1, keys:false, drag:null };
 
   document.body.classList.add((RUN.w/RUN.h) < 1 ? 'is-portrait' : 'is-landscape');
@@ -1572,7 +1580,7 @@ if(!HEADLESS){
   infoBtn.onclick=openRules; document.getElementById('rulesClose').onclick=closeRules;
   rulesO.addEventListener('click',e=>{ if(e.target===rulesO) closeRules(); });
   function resetUi(){ ui.cur=-1; ui.keys=false; ui.drag=null; ui.mode='fill'; syncModeBtns(); }
-  function restart(){ s=freshRun(); resetUi(); active=true; prevPhase='play'; overO.classList.remove('show'); paidO.classList.remove('show'); }
+  function restart(){ s=graceFor(freshRun()); resetUi(); active=true; prevPhase='play'; overO.classList.remove('show'); paidO.classList.remove('show'); }
   document.getElementById('restartBtn').onclick=restart;
   function pad(n,w){ return String(n).padStart(w,'0'); }
   function mmss(ms){ const t=Math.max(0,Math.ceil(ms/1000)); return Math.floor(t/60)+':'+pad(t%60,2); }
@@ -1697,6 +1705,7 @@ if(!HEADLESS){
   /* one square under the current mode; a drag keeps the first square's choice */
   function applyAt(i, d){
     if (d.mode==='fill'){ const r=fill(s, i);
+      if (r.grace){ try{ localStorage.setItem('pixbot_grace', new Date().toISOString().slice(0,10)); }catch(e){} }
       if (r.ok){ blip(r.solved?900:600, r.solved?0.35:0.03); } else if (r.wrong){ blip(130,0.25); d.stop=true; } }
     else { const r=cross(s, i, d.on); if (r.ok) blip(420,0.02); } }
   cv.addEventListener('pointerdown', e=>{ e.preventDefault(); if (inBeatNow()){ next(s); return; }
@@ -1735,7 +1744,7 @@ if(!HEADLESS){
   // ---- engine contract (Paid layer arms/observes a run) ----
   function startRun(){ s=freshRun(); resetUi(); active=true; prevPhase='play'; rulesO.classList.remove('show'); overO.classList.remove('show'); paidO.classList.remove('show'); }
   function idleForPaid(){ s=freshRun(); resetUi(); active=false; }
-  function resumeFree(){ s=freshRun(); resetUi(); active=true; prevPhase='play'; overO.classList.remove('show'); }
+  function resumeFree(){ s=graceFor(freshRun()); resetUi(); active=true; prevPhase='play'; overO.classList.remove('show'); }
   window.PIXBOTEngine = { start:startRun, idle:idleForPaid, resumeFree:resumeFree, state:()=>s };
   function endRun(){ active=false; syncHUD();
     /* filled + wrong let the scanner check the score against the rules (10 a square + each picture's bonus) */
